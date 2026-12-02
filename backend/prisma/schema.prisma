@@ -1,0 +1,329 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ================================
+// ENUMS
+// ================================
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum PatientStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum VisitStatus {
+  OPEN
+  COMPLETED
+  CANCELLED
+}
+
+enum PrescriptionStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_DISPENSED
+  DISPENSED
+  CANCELLED
+}
+
+enum AppointmentStatus {
+  REQUESTED
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+}
+
+enum SyncStatus {
+  PENDING
+  ACCEPTED
+  CONFLICT
+  REJECTED
+}
+
+// ================================
+// HOSPITAL
+// ================================
+
+model Hospital {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  province  String?
+  district  String?
+  address   String?
+  status    String   @default("ACTIVE")
+  createdAt DateTime @default(now())
+
+  users        HospitalUser[]
+  patients     Patient[]
+  visits       Visit[]
+  appointments Appointment[]
+}
+
+// ================================
+// USER
+// ================================
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  email        String     @unique
+  passwordHash String
+  fullName     String
+  phone        String?
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now())
+
+  hospitalLinks HospitalUser[]
+  visits        Visit[]        @relation("VisitDoctor")
+  prescriptions Prescription[] @relation("PrescriptionDoctor")
+  appointments  Appointment[]  @relation("AppointmentDoctor")
+  auditLogs     AuditLog[]
+}
+
+// ================================
+// HOSPITAL USER
+// ================================
+
+model HospitalUser {
+  id         String @id @default(uuid()) @db.Uuid
+  hospitalId String @db.Uuid
+  userId     String @db.Uuid
+  role       String
+
+  hospital Hospital @relation(fields: [hospitalId], references: [id])
+  user     User     @relation(fields: [userId], references: [id])
+
+  @@unique([hospitalId, userId, role])
+}
+
+// ================================
+// PATIENT
+// ================================
+
+model Patient {
+  id                     String        @id @default(uuid()) @db.Uuid
+  fullName               String
+  dateOfBirth            DateTime?
+  sex                    String?
+  bloodType              String?
+  phone                  String?
+  status                 PatientStatus @default(ACTIVE)
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
+  registeredAtHospitalId String?       @db.Uuid
+
+  registeredAtHospital Hospital?           @relation(fields: [registeredAtHospitalId], references: [id])
+  identifiers          PatientIdentifier[]
+  allergies            Allergy[]
+  visits               Visit[]
+  appointments         Appointment[]
+  healthCards          HealthCard[]
+}
+
+// ================================
+// PATIENT IDENTIFIERS
+// ================================
+
+model PatientIdentifier {
+  id             String  @id @default(uuid()) @db.Uuid
+  patientId      String  @db.Uuid
+  identifierType String
+  identifierHash String
+  encryptedValue String?
+
+  patient Patient @relation(fields: [patientId], references: [id])
+
+  @@unique([identifierType, identifierHash])
+  @@index([patientId])
+}
+
+// ================================
+// ALLERGIES
+// ================================
+
+model Allergy {
+  id        String   @id @default(uuid()) @db.Uuid
+  patientId String   @db.Uuid
+  substance String
+  reaction  String?
+  severity  String?
+  createdAt DateTime @default(now())
+
+  patient Patient @relation(fields: [patientId], references: [id])
+}
+
+// ================================
+// APPOINTMENTS
+// ================================
+
+model Appointment {
+  id            String            @id @default(uuid()) @db.Uuid
+  patientId     String            @db.Uuid
+  doctorId      String            @db.Uuid
+  hospitalId    String            @db.Uuid
+  appointmentAt DateTime
+  status        AppointmentStatus @default(REQUESTED)
+  notes         String?
+  createdAt     DateTime          @default(now())
+
+  patient  Patient  @relation(fields: [patientId], references: [id])
+  doctor   User     @relation("AppointmentDoctor", fields: [doctorId], references: [id])
+  hospital Hospital @relation(fields: [hospitalId], references: [id])
+
+  @@index([hospitalId, appointmentAt])
+}
+
+// ================================
+// VISITS
+// ================================
+
+model Visit {
+  id            String      @id @default(uuid()) @db.Uuid
+  patientId     String      @db.Uuid
+  doctorId      String      @db.Uuid
+  hospitalId    String      @db.Uuid
+  visitDate     DateTime    @default(now())
+  symptoms      String?
+  clinicalNotes String?
+  status        VisitStatus @default(OPEN)
+  version       Int         @default(1)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  patient  Patient  @relation(fields: [patientId], references: [id])
+  doctor   User     @relation("VisitDoctor", fields: [doctorId], references: [id])
+  hospital Hospital @relation(fields: [hospitalId], references: [id])
+
+  diagnoses     Diagnosis[]
+  prescriptions Prescription[]
+
+  @@index([patientId, visitDate])
+  @@index([hospitalId, visitDate])
+}
+
+// ================================
+// DIAGNOSIS
+// ================================
+
+model Diagnosis {
+  id           String   @id @default(uuid()) @db.Uuid
+  visitId      String   @db.Uuid
+  code         String?
+  description  String
+  codingSystem String?
+  createdAt    DateTime @default(now())
+
+  visit Visit @relation(fields: [visitId], references: [id])
+}
+
+// ================================
+// PRESCRIPTIONS
+// ================================
+
+model Prescription {
+  id       String             @id @default(uuid()) @db.Uuid
+  visitId  String             @db.Uuid
+  doctorId String             @db.Uuid
+  status   PrescriptionStatus @default(ISSUED)
+  issuedAt DateTime           @default(now())
+
+  visit  Visit @relation(fields: [visitId], references: [id])
+  doctor User  @relation("PrescriptionDoctor", fields: [doctorId], references: [id])
+
+  items         PrescriptionItem[]
+  dispensations Dispensation[]
+}
+
+// ================================
+// PRESCRIPTION ITEMS
+// ================================
+
+model PrescriptionItem {
+  id             String  @id @default(uuid()) @db.Uuid
+  prescriptionId String  @db.Uuid
+  medicationName String
+  strength       String?
+  dosage         String
+  route          String?
+  frequency      String?
+  durationDays   Int?
+  instructions   String?
+
+  prescription Prescription @relation(fields: [prescriptionId], references: [id])
+}
+
+// ================================
+// DISPENSATIONS
+// ================================
+
+model Dispensation {
+  id               String   @id @default(uuid()) @db.Uuid
+  prescriptionId   String   @db.Uuid
+  pharmacistUserId String   @db.Uuid
+  pharmacyName     String
+  notes            String?
+  dispensedAt      DateTime @default(now())
+
+  prescription Prescription @relation(fields: [prescriptionId], references: [id])
+}
+
+// ================================
+// HEALTH CARDS
+// ================================
+
+model HealthCard {
+  id        String    @id @default(uuid()) @db.Uuid
+  patientId String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  patient Patient @relation(fields: [patientId], references: [id])
+}
+
+// ================================
+// OFFLINE SYNCHRONIZATION
+// ================================
+
+model SyncOperation {
+  id            String     @id @default(uuid()) @db.Uuid
+  operationId   String     @unique
+  deviceId      String
+  entityType    String
+  operationType String
+  payload       Json
+  status        SyncStatus @default(PENDING)
+  result        Json?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+}
+
+// ================================
+// AUDIT LOGS
+// ================================
+
+model AuditLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String?  @db.Uuid
+  patientId    String?
+  hospitalId   String?
+  action       String
+  resourceType String
+  resourceId   String?
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([patientId, createdAt])
+  @@index([hospitalId, createdAt])
+}

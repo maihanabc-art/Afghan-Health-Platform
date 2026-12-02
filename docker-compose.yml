@@ -1,0 +1,37 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: afghan-health-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: afghan_health
+      POSTGRES_USER: afghan_health
+      POSTGRES_PASSWORD: local_dev_only_change_me
+    ports:
+      - "5432:5432"
+    volumes:
+      - afghan_health_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U afghan_health -d afghan_health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build:
+      context: ./backend
+    container_name: afghan-health-api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://afghan_health:local_dev_only_change_me@postgres:5432/afghan_health?schema=public
+      JWT_SECRET: local_development_secret_change_before_use_32_chars
+      PORT: 3000
+      CORS_ORIGIN: "*"
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  afghan_health_pgdata:
